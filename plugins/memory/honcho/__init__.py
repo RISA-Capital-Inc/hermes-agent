@@ -56,6 +56,52 @@ def _is_internal_gateway_turn(text: str) -> bool:
     return bool(_INTERNAL_GATEWAY_TURN_RE.match(text or ""))
 
 
+# Tool results and terminal transcripts can arrive as either side of a turn (pasted output,
+# copy-through agent relays). Left verbatim, Honcho's deriver turns them into statements about
+# the human — a KIND problem messageMaxChars cannot solve. These signals classify the side; a
+# tool-dominant side is dropped before chunking.
+_TOOL_PAYLOAD_SIGNALS: tuple[tuple[re.Pattern, bool], ...] = (
+    (re.compile(r"^[a-z0-9_.-]+@[a-z0-9_.-]+:[^\n]*\$(?:\s|$)", re.MULTILINE), True),  # shell prompt
+    (re.compile(r"^\[sudo\] password for ", re.MULTILINE), True),
+    (re.compile(r"Traceback \(most recent call last\)|json\.decoder\.JSONDecodeError"), True),
+    (re.compile(r"proc_[0-9a-f]{12}|run_[0-9a-f]{16}"), True),                    # Hermes job ids
+    (re.compile(r"SHA256:[A-Za-z0-9+/=]{20,}"), True),                             # SSH fingerprints
+    (re.compile(r"\bexit code\b", re.IGNORECASE), False),
+    (re.compile(r"\b(?:getent hosts|tailscale status --json|ssh-keygen -lf)\b"), False),
+    (re.compile(r"^(?:(?:Get|Hit|Ign):\d+|Unpacking |Selecting previously |Preparing to |"
+                r"Setting up |Processing deltas )", re.MULTILINE), False),          # apt/dpkg listings
+    (re.compile(r"^[A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2} \S+ [\w.-]+\[\d+\]:",
+                re.MULTILINE), False),                                             # journald
+    (re.compile(r"^[{\[].{800,}$", re.MULTILINE), True),                          # long JSON line
+)
+
+
+def _looks_like_tool_payload(text: str) -> bool:
+    """True when the text is dominated by tool/terminal payload rather than conversation.
+
+    One high-confidence signal (shell prompt, sudo prompt, traceback, Hermes job id, SSH
+    fingerprint, long JSON line) is decisive on its own; weaker signals (exit-code wording,
+    diagnostics commands, apt/journal output) must appear at least twice together, so ordinary
+    prose that merely mentions a command survives."""
+    if not text:
+        return False
+    score = 0
+    for pattern, high_confidence in _TOOL_PAYLOAD_SIGNALS:
+        hits = len(pattern.findall(text))
+        if hits and high_confidence:
+            return True
+        score += hits
+    return score >= 2
+
+
+def _strip_tool_payload(text: str) -> str:
+    """Return "" for a tool-dominant side, the text unchanged otherwise.
+
+    Dropping the whole side rather than scrubbing fragments is deliberate: partial scrubbing
+    still lets the deriver reassemble payload fragments into observations about the user."""
+    return "" if _looks_like_tool_payload(text) else text
+
+
 def _cfg_usable(cfg) -> bool:
     """Enabled with a credential or a self-hosted URL to talk to."""
     return bool(cfg.enabled and (cfg.api_key or cfg.base_url))
@@ -784,6 +830,11 @@ class HonchoMemoryProvider(DialecticMixin, MemoryProvider):
         msg_limit = self._config.message_max_chars if self._config else 25000
         clean_user_content = sanitize_context(user_content or "").strip()
         clean_assistant_content = sanitize_context(assistant_content or "").strip()
+        if getattr(self._config, "filter_tool_payloads", True):
+            # A tool-dominant side is dropped before chunking so terminal output never becomes an
+            # observation about the user; the both-empty check below then skips a fully dominant turn.
+            clean_user_content = _strip_tool_payload(clean_user_content)
+            clean_assistant_content = _strip_tool_payload(clean_assistant_content)
         # Skip only when the whole turn is empty: an interrupted or tool-only turn can have
         # an empty assistant side, and the user's message must still be persisted.
         if not clean_user_content and not clean_assistant_content:
