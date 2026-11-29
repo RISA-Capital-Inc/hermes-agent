@@ -318,6 +318,7 @@ def _behavior_fields(look: _HostLookup, explicitly_configured: bool) -> dict[str
         "reasoning_level_cap": look.pick("reasoningLevelCap") or "high",
         "message_max_chars": look.parsed("messageMaxChars", int, 25000),
         "dialectic_max_input_chars": look.parsed("dialecticMaxInputChars", int, 10000),
+        "filter_tool_payloads": look.flag("filterToolPayloads", default=True),
         "recall_mode": _normalize_choice(look.pick("recallMode") or "hybrid", _RECALL_MODES),
         "recall_sync": look.flag("recallSync", default=False),
         "init_on_session_start": look.flag("initOnSessionStart", default=False),
@@ -374,6 +375,9 @@ class HonchoClientConfig:
     # Honcho API limits (Honcho cloud: 25000 / 10000) — configurable for self-hosts
     message_max_chars: int = 25000
     dialectic_max_input_chars: int = 10000
+    # Drop message sides dominated by tool/terminal payload before Honcho observes them; the
+    # observation deriver otherwise states shell output as facts about the user.
+    filter_tool_payloads: bool = True
     # "hybrid" (context + tools) | "context" (no tools) | "tools" (no auto context)
     recall_mode: str = "hybrid"
     recall_sync: bool = False  # bounded current-query automatic recall
