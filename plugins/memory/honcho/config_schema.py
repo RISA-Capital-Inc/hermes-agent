@@ -121,6 +121,10 @@ CONFIG_SCHEMA = ProviderConfigSchema(
         # — Limits —
         _field("messageMaxChars", "Message max chars", KIND_NUMBER, "Max chars per message sent to Honcho.",
                placeholder="25000", group="Limits"),
+        _field("filterToolPayloads", "Filter tool payloads", KIND_BOOL,
+               "Never persist a message side that is mostly tool or terminal output (shell transcripts, tool "
+               "results) so Honcho cannot record command output as facts about you.",
+               default="true", group="Limits"),
         # — Observation —
         _field("observationMode", "Observation mode", KIND_SELECT, "Per-peer observation preset. Directional observes all directions; unified shares one view.",
                default="directional", options=_opts(("directional", "Directional"), ("unified", "Unified")), group="Observation"),
