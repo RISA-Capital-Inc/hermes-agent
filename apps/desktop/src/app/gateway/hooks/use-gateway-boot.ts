@@ -47,6 +47,7 @@ import {
   gatewayActivationEpoch,
   isActivePrimary,
   liveSecondaryConnectionIds,
+  openGatewayForProfile,
   parkSecondariesForRetiredBackend,
   pruneSecondaryGateways,
   reconnectSecondaryGateways,
@@ -727,9 +728,30 @@ export function useGatewayBoot({
         }
 
         const key = normalizeProfileKey(profileKey)
-        $activeGatewayProfile.set(key)
+
+        // Boot re-adoption is a BACKGROUND activation. When the user switched
+        // this window onto another Hermes (registry secondary foreground),
+        // the connection-apply broadcast's re-adopt must not re-home it —
+        // route, renderer mirror and published request connection stay on
+        // the socket the user is looking at (risa-hermes-plugin-session-owner#8
+        // family; seen live as `active key=default via=primary` minutes after
+        // the last gesture, repeatedly). The store's open-only door (same one
+        // the hover pre-warm uses) runs the identical spawn+connect chain as
+        // a switch but activates nothing; setPrimaryGateway already leaves a
+        // secondary activeKey untouched.
+        const preserveForeground = !isActivePrimary()
+
+        if (!preserveForeground) {
+          $activeGatewayProfile.set(key)
+        }
+
         setPrimaryGateway(gateway, key)
-        void ensureGatewayForProfile(key)
+
+        if (preserveForeground) {
+          openGatewayForProfile(key).catch(() => undefined)
+        } else {
+          void ensureGatewayForProfile(key)
+        }
       } catch {
         if (!shouldPublish()) {
           return false
@@ -808,8 +830,15 @@ export function useGatewayBoot({
           return
         }
 
-        publish(conn)
-        setPrimaryGatewayConnection(conn)
+        // Publish the re-dialed PRIMARY descriptor only when the route can
+        // take it: while this window's foreground is on a non-primary route,
+        // the renderer's $connection mirror must keep describing the route's
+        // own backend (mirror-vs-socket agreement, #89206). The registry side
+        // already no-ops while the route is secondary (#95628).
+        if (isActivePrimary()) {
+          publish(conn)
+          setPrimaryGatewayConnection(conn)
+        }
 
         // Bounded for the same reason as attemptReconnect() (#93454): a wedged
         // ticket mint would otherwise hang the gateway switch forever.
@@ -1611,14 +1640,27 @@ export function useGatewayBoot({
       bootCompleted = true
       completeDesktopBoot()
 
-      if (survivor?.connection) {
+      // The HMR handoff is a background adopt too: a window the user switched
+      // onto a registry secondary keeps its route, mirror and request
+      // connection there (see adoptPrimaryProfile above).
+      const preserveForeground = !isActivePrimary()
+
+      if (survivor?.connection && !preserveForeground) {
         publish(survivor.connection)
         setPrimaryGatewayConnection(survivor.connection)
       }
 
       const profile = survivor?.profile ?? $activeGatewayProfile.get()
-      $activeGatewayProfile.set(profile)
-      void ensureGatewayForProfile(profile)
+
+      if (!preserveForeground) {
+        $activeGatewayProfile.set(profile)
+      }
+
+      if (preserveForeground) {
+        openGatewayForProfile(profile).catch(() => undefined)
+      } else {
+        void ensureGatewayForProfile(profile)
+      }
 
       // Mirror the current (already-open) socket state into the composer so the
       // input doesn't sit disabled after the swap.
