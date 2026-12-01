@@ -345,6 +345,12 @@ class MemoryManager:
         self._tool_to_provider: Dict[str, MemoryProvider] = {}
         self._external_prefetch_spill_config: Optional[Dict[str, Any]] = None
         self._has_external: bool = False
+        # Attach-scoped write accounting (risa-ai#712): a provider that accepts a turn but never
+        # lands a write looks healthy from every other surface. Counted on the serialized sync
+        # worker so the numbers are settled, never from the turn thread that queued the work.
+        self._write_attempts: int = 0
+        self._successful_writes: int = 0
+        self._zero_write_warning_emitted: bool = False
         timeout = external_prefetch_timeout
         timeout = _EXTERNAL_PREFETCH_TIMEOUT_S if timeout is None else float(timeout)
         if timeout <= 0:
@@ -552,8 +558,37 @@ class MemoryManager:
                     kwargs[keyword] = value
             provider.sync_turn(clean_user_content, assistant_content, **kwargs)
 
-        self._submit_background(
-            lambda: self._each_provider("sync_turn failed", _sync, level=logging.WARNING, providers=providers)
+        # A turn is at least a prompt and its answer; ``messages`` is the session transcript as
+        # the caller has it. Used only for the counts in the zero-write warning below.
+        message_count = len(messages) if isinstance(messages, (list, tuple)) else 2
+
+        def _sync_and_count() -> None:
+            results = self._each_provider("sync_turn failed", _sync, level=logging.WARNING, providers=providers)
+            self._write_attempts += len(providers)
+            self._successful_writes += len(results)
+            self._warn_if_no_write_landed(session_id, message_count, len(providers))
+
+        self._submit_background(_sync_and_count)
+
+    def _warn_if_no_write_landed(self, session_id: str, message_count: int, provider_count: int) -> None:
+        """One WARNING per attach when a turn had messages and no write ever succeeded (risa-ai#712).
+
+        A provider whose write seam drops every turn is otherwise indistinguishable from a healthy
+        one: no error is raised and no counter moves. Counts only — the session id, the message
+        count and the attempt/provider totals; never message content.
+        """
+        if (
+            self._successful_writes
+            or self._zero_write_warning_emitted
+            or message_count < 1
+            or provider_count < 1
+        ):
+            return
+        self._zero_write_warning_emitted = True
+        logger.warning(
+            "Session %s: %d messages, 0 successful memory writes since attach "
+            "(attempts=%d, providers=%d)",
+            session_id, message_count, self._write_attempts, provider_count,
         )
 
     def _submit_background(self, fn, *, kind: str = "write") -> None:
