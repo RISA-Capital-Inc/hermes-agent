@@ -36,15 +36,22 @@ vi.mock('@/hermes', async importActual => ({
 vi.mock('@/store/notify-baseline', () => ({ markNativeNotifyBaseline: vi.fn() }))
 
 const {
+  $activeGatewayRoute,
+  activeGatewayConnectionId,
   closeSecondaryGateways,
   configureGatewayRegistry,
+  ensureGatewayForAgent,
+  ensureGatewayForProfile,
   openGatewayForAgent,
+  openGatewayForProfile,
   pruneSecondaryGateways,
   requestGatewayForAgent,
   requestGatewayForProfile,
   setPrimaryGateway,
   SECONDARY_MIN_LIFETIME_MS
 } = await import('./gateway')
+
+const { setApiRequestConnection } = await import('@/hermes')
 
 const { $sessionTiles, foregroundSessionScopes, liveSessionScopes, recordSessionEventScope } =
   await import('./session-states')
@@ -228,5 +235,42 @@ describe('local secondary profile foreground retention across lease release (#12
 
     // Only unrelated was closed; jody remains pinned open by fallback!
     expect(gatewayMocks.closed).toEqual(['wss://local.invalid/api/ws?profile=unrelated'])
+  })
+})
+
+describe('background primary opens must never activate; only gestures re-home (session-owner#8 family)', () => {
+  // Repro (owner's Windows desktop, 2026-11-30): a window switched onto a
+  // registry secondary had its route moved back to the PRIMARY minutes after
+  // the last gesture, repeatedly — a NON-gesture `ensureGatewayForProfile`
+  // for the primary profile (the connection-apply broadcast's
+  // adoptPrimaryProfile, or the HMR handoff's adoptBoot). The boot hook now
+  // routes those background adopts through the open-only door (the hover
+  // pre-warm's path): same spawn+connect chain, zero activation. The route,
+  // the published request connection and the published profile must stay on
+  // the socket the user is looking at.
+  const lookAtLiveSecondary = async () => {
+    expect(await ensureGatewayForAgent('dev-conn', 'bot')).toBe(true)
+    expect(activeGatewayConnectionId()).toBe('dev-conn')
+    vi.mocked(setApiRequestConnection).mockClear()
+  }
+
+  it('a background primary open leaves route, request connection and profile on the secondary', async () => {
+    await lookAtLiveSecondary()
+
+    await openGatewayForProfile('default')
+
+    expect(activeGatewayConnectionId()).toBe('dev-conn')
+    expect($activeGatewayRoute.get()).toBe('bot')
+    expect(setApiRequestConnection).not.toHaveBeenCalled()
+  })
+
+  it('a foreground gesture still re-homes after that open — switch semantics unchanged (#89206)', async () => {
+    await lookAtLiveSecondary()
+
+    await openGatewayForProfile('default')
+    await ensureGatewayForProfile('default')
+
+    expect($activeGatewayRoute.get()).toBe('default')
+    expect(setApiRequestConnection).toHaveBeenCalledWith(null)
   })
 })
