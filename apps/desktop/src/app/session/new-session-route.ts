@@ -11,12 +11,7 @@ import {
   pinLegacyNewChatProfile
 } from '@/store/profile'
 import { $projectScope, ALL_PROJECTS } from '@/store/project-scope'
-import {
-  isPeerInstanceWindow,
-  isProfilePinnedWindow,
-  windowConnectionOverride,
-  windowProfileOverride
-} from '@/store/windows'
+import { isProfilePinnedWindow, windowConnectionOverride, windowProfileOverride } from '@/store/windows'
 
 /** Only generic New Session actions consult this preference. Explicit profile,
  * agent, project and existing-session actions keep their captured owner. */
@@ -30,7 +25,10 @@ export function defaultNewSessionTarget(): { profile: string; route: AgentProfil
   // An ordinary New Window inherits its opener only for boot. Reusing that
   // seed here would undo a later device/profile selection. Only an explicit
   // "Open profile in new window" makes the peer's launch route a default.
-  const profile = !isPeerInstanceWindow() || isProfilePinnedWindow() ? windowProfileOverride() : null
+  // Regression (risa-hermes-plugin-session-owner#8): honouring the launch seed
+  // on an unpinned window re-pinned a bare profile with a null connection,
+  // took the legacy local door, and moved the window to another Hermes.
+  const profile = isProfilePinnedWindow() ? windowProfileOverride() : null
   const saved = profile ? { connectionId: windowConnectionOverride(), profile } : $defaultProfileRoute.get()
 
   if (!saved) {
