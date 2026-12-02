@@ -99,7 +99,7 @@ def _rebind(agent: Any, provider_name: str, platform: Optional[str]) -> bool:
         manager.initialize_all(**_memory_provider_init_kwargs(agent, platform))
         return bool(attached_provider_names(agent))
     except Exception as exc:  # fail open: a provider failure never blocks the turn
-        logger.debug("Memory provider '%s' re-attach on resume failed: %s", provider_name, exc)
+        logger.debug("Memory provider re-attach on resume failed: %s", exc)
         return False
 
 
@@ -113,7 +113,7 @@ def ensure_memory_provider_attached(
     place every surface re-attaches an agent — a gateway turn after a restart, a Desktop/TUI
     resume, a CLI ``--resume``. A provider already attached is left untouched. A session that
     continues a stored transcript and lost its provider is re-attached against its own session id.
-    Exactly one INFO record is emitted when nothing is attached (session id, configured provider,
+    Exactly one INFO record is emitted when nothing is attached (session id, configured flag,
     platform, resumed flag — no message content, no secrets).
     """
     if attached_provider_names(agent):
@@ -123,8 +123,8 @@ def ensure_memory_provider_attached(
     session_id = str(getattr(agent, "session_id", "") or "")
     if resumed and name and _rebind(agent, name, platform):
         logger.info(
-            "Memory provider '%s' re-attached on session resume (session=%s platform=%s)",
-            name, session_id, platform or "",
+            "Memory provider re-attached on session resume (session=%s platform=%s)",
+            session_id, platform or "",
         )
         return True
     _report_providerless_once(session_id, name, platform, resumed)
@@ -142,5 +142,5 @@ def _report_providerless_once(session_id: str, name: str, platform: Optional[str
         _reported_providerless.add(key)
     logger.info(
         "No memory provider attached for session %s (configured=%s platform=%s resumed=%s)",
-        key, name or "none", platform or "", resumed,
+        key, bool(name), platform or "", resumed,
     )
