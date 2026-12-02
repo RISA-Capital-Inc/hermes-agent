@@ -1398,6 +1398,20 @@ def _init_memory(agent, _agent_cfg, skip_memory, platform, memory_manager=None):
             _ra().logger.warning("Memory provider plugin init failed: %s", _mpe)
             agent._memory_manager = None
 
+    # risa-ai#712: this is where every surface re-attaches a session (a gateway turn after a
+    # restart, a Desktop/TUI resume, --resume). A session continuing a stored transcript must
+    # write to the SAME provider-side session it used before the restart; when the provider was
+    # dropped (or never bound) nothing raises, so re-attach here and say once when none is bound.
+    if not skip_memory:
+        with suppress(Exception):
+            from agent.memory_provider_attach import ensure_memory_provider_attached
+            ensure_memory_provider_attached(
+                agent,
+                provider_name=(mem_config.get("provider", "") if mem_config else ""),
+                platform=platform,
+                mem_config=mem_config,
+            )
+
     from agent.memory_manager import inject_memory_provider_tools
     inject_memory_provider_tools(agent)
 
