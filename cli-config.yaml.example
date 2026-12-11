@@ -888,8 +888,10 @@ prompt_caching:
 #                  Works with OpenAI API, local models, or any OpenAI-compatible
 #                  endpoint.  Also falls back to Codex OAuth and API-key providers.
 #
-# Model: leave empty to use the provider's default.  When empty, OpenRouter
-# uses "google/gemini-3-flash-preview" and Nous uses "gemini-3-flash".
+# Model: leave empty to use the provider's default.  When empty, the OpenRouter
+# aux lane uses a free SKU (agent/auxiliary_client.py `_OPENROUTER_MODEL`,
+# currently "nvidia/nemotron-3-ultra-550b-a55b:free" - it must stay :free so the
+# silent background lane cannot bill unannounced) and Nous uses `_NOUS_MODEL`.
 # Other providers pick a sensible default automatically.
 #
 # Native vision embeds (vision_analyze / browser screenshots when the MAIN model
